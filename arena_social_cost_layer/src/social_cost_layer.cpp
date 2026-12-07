@@ -1,4 +1,3 @@
-// Copyright 2026 ductainguyen
 #include "arena_social_cost_layer/social_cost_layer.hpp"
 
 #include <algorithm>
@@ -117,6 +116,19 @@ void SocialCostLayer::onInitialize()
     "wheelchair_front_speed_gain", rclcpp::ParameterValue(anisotropic_params_.front_speed_gain));
   declareParameter("wheelchair_amplitude", rclcpp::ParameterValue(anisotropic_params_.amplitude));
   declareParameter("wheelchair_cutoff", rclcpp::ParameterValue(anisotropic_params_.cutoff));
+  declareParameter("capability_zones", rclcpp::ParameterValue(capability_zones_));
+  declareParameter("front_margin", rclcpp::ParameterValue(front_margin_));
+  declareParameter("back_margin", rclcpp::ParameterValue(back_margin_));
+  declareParameter("side_margin", rclcpp::ParameterValue(side_margin_));
+  declareParameter("path_ahead", rclcpp::ParameterValue(path_ahead_));
+  declareParameter("min_peak", rclcpp::ParameterValue(min_peak_));
+  declareParameter("zone_shape", rclcpp::ParameterValue(zone_shape_));
+  declareParameter("zone_cutoff", rclcpp::ParameterValue(zone_cutoff_));
+  declareParameter("chair_turn_sweep", rclcpp::ParameterValue(chair_turn_sweep_));
+  declareParameter("chair_turn_lead", rclcpp::ParameterValue(chair_turn_lead_));
+  declareParameter("robot_half_width", rclcpp::ParameterValue(robot_half_width_));
+  declareParameter("robot_speed", rclcpp::ParameterValue(robot_speed_));
+  declareParameter("aid_cost", rclcpp::ParameterValue(aid_cost_));
 
   node->get_parameter(name_ + ".enabled", enabled_);
   node->get_parameter(name_ + ".peds_topic", peds_topic_);
@@ -149,6 +161,21 @@ void SocialCostLayer::onInitialize()
   node->get_parameter(name_ + ".wheelchair_amplitude", anisotropic_params_.amplitude);
   node->get_parameter(name_ + ".wheelchair_cutoff", anisotropic_params_.cutoff);
   anisotropic_params_.shape = falloff_shape_;
+  node->get_parameter(name_ + ".capability_zones", capability_zones_);
+  node->get_parameter(name_ + ".front_margin", front_margin_);
+  node->get_parameter(name_ + ".back_margin", back_margin_);
+  node->get_parameter(name_ + ".side_margin", side_margin_);
+  node->get_parameter(name_ + ".path_ahead", path_ahead_);
+  node->get_parameter(name_ + ".min_peak", min_peak_);
+  node->get_parameter(name_ + ".zone_shape", zone_shape_);
+  node->get_parameter(name_ + ".zone_cutoff", zone_cutoff_);
+  node->get_parameter(name_ + ".chair_turn_sweep", chair_turn_sweep_);
+  node->get_parameter(name_ + ".chair_turn_lead", chair_turn_lead_);
+  node->get_parameter(name_ + ".robot_half_width", robot_half_width_);
+  node->get_parameter(name_ + ".robot_speed", robot_speed_);
+  node->get_parameter(name_ + ".aid_cost", aid_cost_);
+  zones_pub_ = node->create_publisher<nav_msgs::msg::OccupancyGrid>(
+    name_ + "/zones", rclcpp::QoS(1).transient_local());
 
   const PersonalSpaceParams defaults{};
   const double sigma_scale = personal_space_sigma_ / defaults.base_sigma;
@@ -171,6 +198,20 @@ void SocialCostLayer::onInitialize()
     peds_topic_.c_str(), peds_sub_->get_topic_name(), agent_types_dir.c_str());
 
   current_ = true;
+}
+
+void SocialCostLayer::activate()
+{
+  if (zones_pub_) {
+    zones_pub_->on_activate();
+  }
+}
+
+void SocialCostLayer::deactivate()
+{
+  if (zones_pub_) {
+    zones_pub_->on_deactivate();
+  }
 }
 
 double SocialCostLayer::interactionWeight(uint8_t interaction_type) const
@@ -255,7 +296,7 @@ std::vector<AnisotropicBody> SocialCostLayer::anisotropicBodies(
     const double behind = -((p.x - r.position.x) * std::cos(yaw) + (p.y - r.position.y) *
       std::sin(yaw));
     bodies.push_back({r.position.x, r.position.y, yaw, std::max(behind, 0.0),
-        speedOf(list[rider])});
+        speedOf(list[rider]), anisotropic_params_});
     covered[rider] = true;
     covered[pusher] = true;
     pushes.push_back(group.interaction_id);
@@ -264,9 +305,187 @@ std::vector<AnisotropicBody> SocialCostLayer::anisotropicBodies(
     if (chair[idx] && !covered[idx]) {
       const auto & pose = list[idx].pose;
       bodies.push_back({pose.position.x, pose.position.y, yawOf(pose.orientation), 0.0,
-          speedOf(list[idx])});
+          speedOf(list[idx]), anisotropic_params_});
       covered[idx] = true;
     }
+  }
+  return bodies;
+}
+
+Extent SocialCostLayer::extentOf(
+  const arena_people_msgs::msg::Pedestrian & ped, const Abilities & abilities) const
+{
+  Extent e;
+  const double r = ped.radius > 0.0f ? static_cast<double>(ped.radius) : 0.25;
+  e.add(r, r);
+  e.add(-r, 0.0);
+  const double half_length = 0.5 * abilities.footprint_length;  // humansim centres the capsule
+  e.add(half_length, 0.0);
+  e.add(-half_length, 0.0);
+  if (abilities.cane_reach > 0.0) {
+    e.add(abilities.cane_reach, 0.5 * abilities.cane_width);
+  }
+  const auto & pose = ped.pose;
+  const double yaw = yawOf(pose.orientation);
+  const double c = std::cos(yaw);
+  const double s = std::sin(yaw);
+  for (const auto & q : ped.device.footprint) {  // the posed aid, in the frame of the pose
+    const double dx = q.x - pose.position.x;
+    const double dy = q.y - pose.position.y;
+    e.add(dx * c + dy * s, -dx * s + dy * c);
+  }
+  return e;
+}
+
+ZoneParams SocialCostLayer::zoneFor(
+  const Abilities & abilities, const Extent & extent, double /*x*/, double /*y*/, double vx,
+  double vy) const
+{
+  // the worst case: the robot driving straight at them at its top speed while they walk on, so
+  // the gap closes at robot_speed + their speed; a property of the person and the robot, not of
+  // where the robot happens to be (the zone does not shrink as the robot slows down or passes)
+  const double speed = std::hypot(vx, vy);
+  const double closing = robot_speed_ + speed;
+  // the time they need: react, then move their footprint aside past the robot's half-width and
+  // the side margin
+  double robot_half_width = robot_half_width_;
+  if (robot_half_width < 0.0) {
+    robot_half_width = layered_costmap_ != nullptr ? layered_costmap_->getInscribedRadius() : 0.25;
+  }
+  const double clear = extent.half_width + robot_half_width + side_margin_;
+  const double move = moveTime(
+    clear, abilities.max_speed, abilities.turn_rate, abilities.turns_to_move_sideways);
+  const double h = hardship(
+    abilities.notices ? abilities.sense_range : 0.0, closing, abilities.reaction_time, move,
+    abilities.yields);
+  return hardshipZone(
+    h, speed, abilities.reaction_time, extent.half_width, front_margin_, back_margin_,
+    side_margin_, path_ahead_, min_peak_, zone_shape_, zone_cutoff_);
+}
+
+AidShape SocialCostLayer::aidShape(
+  const arena_people_msgs::msg::Pedestrian & ped, const Abilities & abilities) const
+{
+  AidShape shape;
+  for (const auto & q : ped.device.footprint) {  // the posed aid, in the frame of the pose
+    shape.emplace_back(q.x, q.y);
+  }
+  if (shape.size() >= 3) {
+    return shape;
+  }
+  shape.clear();
+  const auto & pose = ped.pose;
+  const double yaw = yawOf(pose.orientation);
+  const double c = std::cos(yaw);
+  const double s = std::sin(yaw);
+  const auto rect = [&](double u0, double u1, double hw) {
+      AidShape r;
+      for (const auto & [u, v] : {std::pair{u0, -hw}, {u1, -hw}, {u1, hw}, {u0, hw}}) {
+        r.emplace_back(pose.position.x + c * u - s * v, pose.position.y + s * u + c * v);
+      }
+      return r;
+    };
+  const double r = ped.radius > 0.0f ? static_cast<double>(ped.radius) : 0.25;
+  if (abilities.cane_reach > 0.0) {  // the sweep ahead of the body
+    return rect(r * 0.5, abilities.cane_reach, 0.5 * abilities.cane_width);
+  }
+  if (abilities.footprint_length > 0.0) {  // rollator, walking frame, wheelchair: the capsule
+    return rect(-0.5 * abilities.footprint_length, 0.5 * abilities.footprint_length, r);
+  }
+  if (!abilities.aid.empty()) {  // an aid without an outline (an IV stand): the disk it widens
+    return rect(-r, r, r);
+  }
+  return shape;
+}
+
+std::vector<AnisotropicBody> SocialCostLayer::capabilityBodies(
+  const arena_people_msgs::msg::Pedestrians & peds, std::vector<bool> & covered,
+  std::vector<int32_t> & pushes, std::vector<AidShape> * aids)
+{
+  if (aids != nullptr) {
+    aids->clear();
+  }
+  const auto & list = peds.pedestrians;
+  std::vector<bool> chair(list.size(), false);
+  for (size_t idx = 0; idx < list.size(); ++idx) {
+    chair[idx] = isAnisotropic(list[idx]);
+    const auto & type = list[idx].agent_type;
+    if (!classes_.abilities(type).resolved && warned_types_.insert(type).second) {
+      if (auto node = node_.lock()) {
+        RCLCPP_WARN(
+          node->get_logger(), "SocialCostLayer '%s': cannot read agent type '%s' (or a type it "
+          "extends), taking a typical adult's abilities", name_.c_str(), type.c_str());
+      }
+    }
+  }
+  covered.assign(list.size(), false);
+  pushes.clear();
+  std::vector<AnisotropicBody> bodies;
+
+  // a pushed pair is one body, from the pusher's back to the chair's front; the pusher sees and
+  // steers, the chair limits how fast they can swerve
+  for (const auto & group : interactionGroups(peds)) {
+    if (static_cast<int>(group.interaction_type) != push_interaction_type_ ||
+      group.members.size() != 2 || chair[group.members[0]] == chair[group.members[1]])
+    {
+      continue;
+    }
+    const size_t rider = chair[group.members[0]] ? group.members[0] : group.members[1];
+    const size_t pusher = rider == group.members[0] ? group.members[1] : group.members[0];
+    const auto & r = list[rider];
+    const auto & q = list[pusher];
+    const double yaw = yawOf(r.pose.orientation);
+    const Abilities & chair_abilities = classes_.abilities(r.agent_type);
+    Abilities abilities = classes_.abilities(q.agent_type);  // the pusher senses and decides
+    abilities.max_speed = std::min(abilities.max_speed, chair_abilities.max_speed);
+    abilities.turn_rate = chair_abilities.turn_rate;  // the chair turns the pair
+    abilities.turns_to_move_sideways = true;
+    Extent extent = extentOf(r, chair_abilities);
+    const double dx = q.pose.position.x - r.pose.position.x;
+    const double dy = q.pose.position.y - r.pose.position.y;
+    const double pr = q.radius > 0.0f ? static_cast<double>(q.radius) : 0.25;
+    extent.add(dx * std::cos(yaw) + dy * std::sin(yaw) - pr, 0.0);
+    extent.half_width = std::max(extent.half_width, pr);
+    const double cx = r.pose.position.x;
+    const double cy = r.pose.position.y;
+    ZoneParams zone = zoneFor(abilities, extent, cx, cy, r.twist.linear.x, r.twist.linear.y);
+    // the chair's front swings this far to either side when the pair turns
+    if (chair_turn_sweep_) {
+      zone.half_width =
+        std::max(zone.half_width, extent.front + chair_turn_lead_ * speedOf(r));
+    }
+    bodies.push_back({cx + extent.front * std::cos(yaw), cy + extent.front * std::sin(yaw), yaw,
+        extent.front + extent.back, speedOf(r), anisotropic_params_, true, zone});
+    if (aids != nullptr) {
+      aids->push_back(aidShape(r, chair_abilities));
+    }
+    covered[rider] = true;
+    covered[pusher] = true;
+    pushes.push_back(group.interaction_id);
+  }
+  for (size_t idx = 0; idx < list.size(); ++idx) {
+    if (covered[idx]) {
+      continue;
+    }
+    const auto & ped = list[idx];
+    const Abilities & abilities = classes_.abilities(ped.agent_type);
+    const Extent extent = extentOf(ped, abilities);
+    const double yaw = yawOf(ped.pose.orientation);
+    const double x = ped.pose.position.x;
+    const double y = ped.pose.position.y;
+    ZoneParams zone = zoneFor(abilities, extent, x, y, ped.twist.linear.x, ped.twist.linear.y);
+    if (chair_turn_sweep_ && chair[idx]) {  // a self-propelled chair sweeps its front reach turning
+      zone.half_width = std::max(zone.half_width, extent.front + chair_turn_lead_ * speedOf(ped));
+    }
+    bodies.push_back({x + extent.front * std::cos(yaw), y + extent.front * std::sin(yaw), yaw,
+        extent.front + extent.back, speedOf(ped), anisotropic_params_, true, zone});
+    if (aids != nullptr) {
+      AidShape aid = aidShape(ped, abilities);
+      if (!aid.empty()) {
+        aids->push_back(std::move(aid));
+      }
+    }
+    covered[idx] = true;
   }
   return bodies;
 }
@@ -327,13 +546,16 @@ void SocialCostLayer::updateBounds(
   if (!enabled_) {
     return;
   }
-
   Box box{};
   if (const auto peds = currentPedestrians()) {
     std::vector<bool> covered;
     std::vector<int32_t> pushes;
-    for (const auto & body : anisotropicBodies(*peds, covered, pushes)) {
-      box = unionBox(box, bodyBox(body, anisotropicReach(anisotropic_params_, body.speed)));
+    const auto bodies = capability_zones_ ? capabilityBodies(*peds, covered, pushes) :
+      anisotropicBodies(*peds, covered, pushes);
+    for (const auto & body : bodies) {
+      box = unionBox(
+        box, bodyBox(
+          body, body.hardship ? zoneReach(body.zone) : anisotropicReach(body.params, body.speed)));
     }
     for (size_t idx = 0; idx < peds->pedestrians.size(); ++idx) {
       if (covered[idx]) {
@@ -386,29 +608,67 @@ void SocialCostLayer::updateCosts(
     return;
   }
 
-  const auto raise = [&](int i, int j, double cost) {
-      const unsigned char cell_cost = toCellCost(cost);
+  // what this layer alone paints, published on <layer>/zones for RViz and figures
+  const unsigned int size_x = master_grid.getSizeInCellsX();
+  const unsigned int size_y = master_grid.getSizeInCellsY();
+  std::vector<unsigned char> mine(static_cast<size_t>(size_x) * size_y, 0);
+  const auto raise_cell = [&](int i, int j, unsigned char cell_cost) {
+      unsigned char & own = mine[static_cast<size_t>(j) * size_x + i];
+      own = std::max(own, cell_cost);
       const unsigned char existing = master_grid.getCost(i, j);
       if (existing == nav2_costmap_2d::NO_INFORMATION || cell_cost > existing) {
         master_grid.setCost(i, j, cell_cost);
       }
     };
+  const auto raise = [&](int i, int j, double cost) {raise_cell(i, j, toCellCost(cost));};
 
   std::vector<bool> covered;
   std::vector<int32_t> pushes;
-  for (const auto & body : anisotropicBodies(*peds, covered, pushes)) {
+  std::vector<AidShape> aids;
+  const auto bodies = capability_zones_ ?
+    capabilityBodies(*peds, covered, pushes, &aids) :
+    anisotropicBodies(*peds, covered, pushes);
+  for (const auto & body : bodies) {
     const CellWindow w = cellWindow(
-      master_grid, bodyBox(body, anisotropicReach(anisotropic_params_, body.speed)),
+      master_grid, bodyBox(
+        body, body.hardship ? zoneReach(body.zone) : anisotropicReach(body.params, body.speed)),
       min_i, min_j, max_i, max_j);
     for (int j = w.j0; j < w.j1; ++j) {
       for (int i = w.i0; i < w.i1; ++i) {
         double wx, wy;
         master_grid.mapToWorld(i, j, wx, wy);
-        const double cost = anisotropicCost(
-          bodyOffset(wx, wy, body.fx, body.fy, body.yaw, body.length), anisotropic_params_,
-          body.speed);
+        const BodyOffset o = bodyOffset(wx, wy, body.fx, body.fy, body.yaw, body.length);
+        if (body.hardship) {  // C_max times the zone: peak and reach set by the hardship
+          const double cost = zoneCost(o, body.zone);
+          if (cost > 0.0) {
+            raise_cell(i, j,
+                static_cast<unsigned char>(std::clamp(cost, 0.0, 1.0) * max_cost_value_));
+          }
+          continue;
+        }
+        const double cost = anisotropicCost(o, body.params, body.speed);
         if (cost > 0.0) {
           raise(i, j, cost);
+        }
+      }
+    }
+  }
+
+  // aids: touching one is costly whatever the person can do
+  const unsigned char aid_cell = static_cast<unsigned char>(
+    std::clamp(aid_cost_, 0.0, 1.0) * max_cost_value_);
+  for (const auto & aid : aids) {
+    Box box{};
+    for (const auto & [ax, ay] : aid) {
+      box = unionBox(box, segmentBox(ax, ay, ax, ay, 0.0));
+    }
+    const CellWindow w = cellWindow(master_grid, box, min_i, min_j, max_i, max_j);
+    for (int j = w.j0; j < w.j1; ++j) {
+      for (int i = w.i0; i < w.i1; ++i) {
+        double wx, wy;
+        master_grid.mapToWorld(i, j, wx, wy);
+        if (insidePolygon(aid, wx, wy)) {
+          raise_cell(i, j, aid_cell);
         }
       }
     }
@@ -473,6 +733,27 @@ void SocialCostLayer::updateCosts(
           }
         }
       }
+    }
+  }
+
+  if (zones_pub_ && zones_pub_->is_activated()) {
+    auto node = node_.lock();
+    const rclcpp::Time now = node ? node->now() : rclcpp::Time(0, 0, RCL_ROS_TIME);
+    if (zones_stamp_.nanoseconds() == 0 || (now - zones_stamp_).seconds() >= 0.25) {
+      zones_stamp_ = now;
+      zones_msg_.header.stamp = now;
+      zones_msg_.header.frame_id = layered_costmap_->getGlobalFrameID();
+      zones_msg_.info.resolution = master_grid.getResolution();
+      zones_msg_.info.width = size_x;
+      zones_msg_.info.height = size_y;
+      zones_msg_.info.origin.position.x = master_grid.getOriginX();
+      zones_msg_.info.origin.position.y = master_grid.getOriginY();
+      zones_msg_.info.origin.orientation.w = 1.0;
+      zones_msg_.data.resize(mine.size());
+      for (size_t k = 0; k < mine.size(); ++k) {  // 0..252 -> 0..99, as nav2 scales costmaps
+        zones_msg_.data[k] = static_cast<int8_t>(mine[k] * 99 / 252);
+      }
+      zones_pub_->publish(zones_msg_);
     }
   }
 }

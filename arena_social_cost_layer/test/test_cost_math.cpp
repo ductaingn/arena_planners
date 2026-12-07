@@ -1,7 +1,9 @@
-// Copyright 2026 ductainguyen
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
+#include <vector>
 
 #include "arena_social_cost_layer/cost_math.hpp"
 
@@ -16,6 +18,13 @@ using arena_social_cost_layer::AnisotropicParams;
 using arena_social_cost_layer::anisotropicCost;
 using arena_social_cost_layer::anisotropicReach;
 using arena_social_cost_layer::bodyOffset;
+using arena_social_cost_layer::Extent;
+using arena_social_cost_layer::insidePolygon;
+using arena_social_cost_layer::moveTime;
+using arena_social_cost_layer::hardship;
+using arena_social_cost_layer::hardshipZone;
+using arena_social_cost_layer::zoneCost;
+using arena_social_cost_layer::frontSigma;
 
 TEST(PersonalSpaceCost, DecaysWithDistance)
 {
@@ -166,4 +175,90 @@ TEST(AnisotropicCost, APushedPairIsFlatAlongItsSpan)
     0.0);
   EXPECT_DOUBLE_EQ(behind_pusher, behind_lone_chair);
   EXPECT_GT(behind_pusher, beside_pusher);
+}
+
+TEST(MoveTime, SidesteppingAtTopSpeed)
+{
+  EXPECT_DOUBLE_EQ(moveTime(0.8, 1.6, 2.0, false), 0.5);
+  EXPECT_TRUE(std::isinf(moveTime(0.8, 0.0, 2.0, false))) << "cannot move";
+}
+
+TEST(MoveTime, TurningToMoveSideways)
+{
+  // v/w = 0.76 / 0.6 = 1.27 m reached after a quarter turn: 0.87 m is reached while turning
+  const double t = moveTime(0.87, 0.76, 0.6, true);
+  EXPECT_NEAR((0.76 / 0.6) * (1.0 - std::cos(0.6 * t)), 0.87, 1e-9);
+  // 2 m needs the quarter turn (pi / 1.2 s) and then straight across
+  EXPECT_NEAR(moveTime(2.0, 0.76, 0.6, true), M_PI / 1.2 + (2.0 - 0.76 / 0.6) / 0.76, 1e-9);
+  EXPECT_GT(moveTime(0.87, 0.76, 0.6, true),
+    moveTime(0.87, 0.76, 0.6, false)) << "turning is slower";
+}
+
+TEST(Hardship, ShareOfTheTimeTheyHaveThatTheyNeed)
+{
+  // sees the robot 5 m away closing at 1.3 m/s (3.85 s); reacting 0.5 s and moving 0.58 s
+  EXPECT_NEAR(hardship(5.0, 1.3, 0.5, 0.58, true), (0.5 + 0.58) / (5.0 / 1.3), 1e-12);
+  EXPECT_DOUBLE_EQ(hardship(1.05, 1.3, 0.5, 0.8, true), 1.0) << "a cane finds it too late";
+  EXPECT_DOUBLE_EQ(hardship(0.0, 1.3, 0.5, 0.5, true), 1.0) << "does not sense the robot";
+  EXPECT_DOUBLE_EQ(hardship(5.0, 1.3, 0.5, 0.5, false), 1.0) << "will not yield";
+  EXPECT_DOUBLE_EQ(hardship(5.0, 0.0, 0.5, 0.5, true), 0.0) << "the gap is not closing";
+}
+
+TEST(HardshipZone, ReachesAndPeakFollowTheFormula)
+{
+  const auto z = hardshipZone(0.5, 0.8, 0.5, 0.3, 0.45, 0.30, 0.30, 1.5, 0.7, 4.0, 2.0);
+  EXPECT_DOUBLE_EQ(z.reach_front, 0.45 + 0.8 * 0.5 + 0.5 * 1.5);
+  EXPECT_DOUBLE_EQ(z.reach_back, 0.30);
+  EXPECT_DOUBLE_EQ(z.reach_side, 0.30 * 1.5);
+  EXPECT_DOUBLE_EQ(z.peak, 0.85);
+}
+
+TEST(HardshipZone, TheCostIsHalfThePeakOneReachOut)
+{
+  const auto z = hardshipZone(0.5, 0.8, 0.5, 0.3, 0.45, 0.30, 0.30, 1.5, 0.7, 4.0, 2.0);
+  EXPECT_DOUBLE_EQ(zoneCost(bodyOffset(0.0, 0.0, 0.0, 0.0, 0.0, 0.0), z),
+    z.peak) << "on the footprint";
+  EXPECT_NEAR(zoneCost(bodyOffset(z.reach_front, 0.0, 0.0, 0.0, 0.0, 0.0), z), z.peak / 2, 1e-12);
+  EXPECT_NEAR(zoneCost(bodyOffset(-z.reach_back, 0.0, 0.0, 0.0, 0.0, 0.0), z), z.peak / 2, 1e-12);
+  EXPECT_NEAR(zoneCost(bodyOffset(0.0, 0.3 + z.reach_side, 0.0, 0.0, 0.0, 0.0), z), z.peak / 2,
+    1e-12);
+  EXPECT_DOUBLE_EQ(zoneCost(bodyOffset(0.0, 0.3 + 2.1 * z.reach_side, 0.0, 0.0, 0.0, 0.0), z),
+    0.0) << "cutoff";
+}
+
+TEST(HardshipZone, ATeardropLongAheadNarrowBeside)
+{
+  const auto cane = hardshipZone(1.0, 0.82, 0.5, 0.3, 0.45, 0.30, 0.30, 1.5, 0.7, 4.0, 2.0);
+  EXPECT_GT(cane.reach_front, 3.0 * cane.reach_side);
+  EXPECT_GT(cane.reach_front, cane.reach_back);
+}
+
+TEST(HardshipZone, HarderToDodgeIsCostlierAndLonger)
+{
+  const auto easy = hardshipZone(0.0, 1.1, 0.5, 0.25, 0.45, 0.30, 0.30, 1.5, 0.7, 4.0, 2.0);
+  const auto hard = hardshipZone(1.0, 0.17, 0.8, 0.32, 0.45, 0.30, 0.30, 1.5, 0.7, 4.0, 2.0);
+  EXPECT_GT(hard.peak, easy.peak);
+  EXPECT_GT(hard.reach_side, easy.reach_side);
+  EXPECT_GT(hard.reach_front,
+    easy.reach_front) << "a slow walking-frame user still gets the longer zone";
+}
+
+TEST(InsidePolygon, EvenOddOnASquare)
+{
+  const std::vector<std::pair<double, double>> sq{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+  EXPECT_TRUE(insidePolygon(sq, 0.5, 0.5));
+  EXPECT_FALSE(insidePolygon(sq, 1.5, 0.5));
+  EXPECT_FALSE(insidePolygon(sq, 0.5, -0.1));
+}
+
+TEST(Extent, HoldsEveryPointOfTheFootprint)
+{
+  Extent e;
+  e.add(0.25, 0.25);
+  e.add(-0.25, 0.0);
+  e.add(1.05, 0.3);  // a cane sweep
+  e.add(0.4, -0.65);  // an IV stand on the right
+  EXPECT_DOUBLE_EQ(e.front, 1.05);
+  EXPECT_DOUBLE_EQ(e.back, 0.25);
+  EXPECT_DOUBLE_EQ(e.half_width, 0.65);
 }

@@ -1,4 +1,3 @@
-// Copyright 2026 ductainguyen
 #pragma once
 
 #include <algorithm>
@@ -6,6 +5,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "arena_people_msgs/msg/pedestrians.hpp"
@@ -13,14 +13,20 @@
 #include "arena_social_cost_layer/cost_math.hpp"
 #include "nav2_costmap_2d/layer.hpp"
 #include "nav2_costmap_2d/layered_costmap.hpp"
+#include "nav_msgs/msg/occupancy_grid.hpp"
+#include "rclcpp_lifecycle/lifecycle_publisher.hpp"
 #include "rclcpp/rclcpp.hpp"
 
 namespace arena_social_cost_layer
 {
 
-/// A wheelchair, or a wheelchair and its pusher, painted with the anisotropic cost instead of
-/// personal-space disks: the body spans `length` m behind its front point (fx, fy) along heading
-/// yaw.
+/// The ground outline of an aid (cane sweep, walking frame, rollator, IV stand, wheelchair),
+/// painted at aid_cost: touching it is costly whatever the person can do.
+using AidShape = std::vector<std::pair<double, double>>;
+
+/// A wheelchair, a wheelchair and its pusher, or (capability_zones) any pedestrian, painted with an
+/// anisotropic cost instead of a personal-space disk: the body spans `length` m behind its front
+/// point (fx, fy) along heading yaw; `params` shape the wheelchair zone, `zone` the hardship zone.
 struct AnisotropicBody
 {
   double fx;
@@ -28,6 +34,9 @@ struct AnisotropicBody
   double yaw;
   double length;
   double speed;
+  AnisotropicParams params;
+  bool hardship = false;  // painted with `zone` (zoneCost) instead of `params`
+  ZoneParams zone{};
 };
 
 /// Nav2 costmap layer painting personal-space and interaction-group cost from arena_peds.
@@ -44,6 +53,8 @@ public:
     nav2_costmap_2d::Costmap2D & master_grid, int min_i, int min_j, int max_i, int max_j) override;
   void reset() override;
   void onFootprintChanged() override {}
+  void activate() override;
+  void deactivate() override;
   bool isClearable() override {return false;}
 
 private:
@@ -61,6 +72,30 @@ private:
   /// Whether a pedestrian's ground-truth class (its agent type's interaction_class) takes the
   /// anisotropic cost.
   bool isAnisotropic(const arena_people_msgs::msg::Pedestrian & ped);
+
+  /// capability_zones: every pedestrian (and every pushed pair, as one body) painted with their
+  /// hardship zone, the pedestrians covered marked in `covered`, the pushes in `pushes`, the aid
+  /// outlines in `aids` when given.
+  std::vector<AnisotropicBody> capabilityBodies(
+    const arena_people_msgs::msg::Pedestrians & peds, std::vector<bool> & covered,
+    std::vector<int32_t> & pushes, std::vector<AidShape> * aids = nullptr);
+
+  /// The aid outline of a pedestrian, empty when they carry none: the posed outline from the
+  /// message when there is one, else the type's cane sweep, footprint capsule or body disk.
+  AidShape aidShape(
+    const arena_people_msgs::msg::Pedestrian & ped,
+    const Abilities & abilities) const;
+
+  /// A person's footprint in their own frame: the body disk, the footprint capsule of their type,
+  /// the cane rectangle they sweep and the outline of the aid they hold.
+  Extent extentOf(
+    const arena_people_msgs::msg::Pedestrian & ped,
+    const Abilities & abilities) const;
+
+  /// Zone of a person at (x, y) heading yaw and moving at (vx, vy), with footprint `extent`.
+  ZoneParams zoneFor(
+    const Abilities & abilities, const Extent & extent, double x, double y, double vx,
+    double vy) const;
 
   /// Maps a normalized cost through cost_scale_ and cost_bias_ onto [0, max_cost_value_].
   unsigned char toCellCost(double normalized_cost) const;
@@ -85,6 +120,28 @@ private:
   PersonalSpaceParams personal_space_params_{};
   AnisotropicParams anisotropic_params_{};
   std::vector<std::string> anisotropic_classes_{"wheelchair"};
+  bool capability_zones_{false};
+  // hardship zones (README: every symbol and its source)
+  double front_margin_{0.45};  // m_f: Hall's intimate distance, 18 in (Hall 1966)
+  double back_margin_{0.30};  // m_b
+  double side_margin_{0.30};  // m_s: side clearance between passing walkers
+  double path_ahead_{1.5};  // L: path kept free ahead of someone who cannot get out of the way
+  double min_peak_{0.7};  // A_min: peak cost (share of the maximum) at hardship 0
+  double zone_shape_{4.0};  // k: steepness of the edge
+  double zone_cutoff_{2.0};  // reaches past which nothing is painted
+  // a wheelchair (self-propelled or pushed) turns about its axle, so its frame sweeps a circle
+  // as wide as its front reach: its zone is at least that wide on each side (off: its width)
+  bool chair_turn_sweep_{false};
+  // s: with the sweep on, a moving chair's zone also widens by its speed times this, the sideways
+  // ground a chair covers once it starts to turn (0: the sweep alone)
+  double chair_turn_lead_{0.0};
+  double robot_half_width_{-1.0};  // b_r, m; < 0: the costmap's inscribed radius
+  double robot_speed_{0.5};  // v_r, m/s: the robot's top speed (the expert drives at 0.5)
+  double aid_cost_{1.0};  // share of max_cost_value painted on an aid's outline
+  // the layer's own cost, published on <layer>/zones for RViz and figures
+  rclcpp_lifecycle::LifecyclePublisher<nav_msgs::msg::OccupancyGrid>::SharedPtr zones_pub_;
+  nav_msgs::msg::OccupancyGrid zones_msg_;
+  rclcpp::Time zones_stamp_{0, 0, RCL_ROS_TIME};
   int push_interaction_type_{13};  // humansim InteractionType.PUSH_WHEELCHAIR
   AgentClassResolver classes_{};
   std::unordered_set<std::string> warned_types_{};

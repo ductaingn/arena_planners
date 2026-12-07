@@ -14,6 +14,8 @@ find_package(nav2_costmap_2d REQUIRED)
 find_package(pluginlib REQUIRED)
 find_package(arena_people_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(rclcpp_lifecycle REQUIRED)
 find_package(ament_index_cpp REQUIRED)
 find_package(yaml_cpp_vendor REQUIRED)
 find_package(yaml-cpp REQUIRED)
@@ -32,6 +34,8 @@ ament_target_dependencies(arena_social_cost_layer
   pluginlib
   arena_people_msgs
   geometry_msgs
+  nav_msgs
+  rclcpp_lifecycle
   ament_index_cpp
 )
 target_link_libraries(arena_social_cost_layer yaml-cpp)
@@ -49,7 +53,11 @@ install(DIRECTORY include/
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
+  # cpplint runs below without legal/copyright: the license and maintainer live in package.xml
+  list(APPEND AMENT_LINT_AUTO_EXCLUDE ament_cmake_cpplint)
   ament_lint_auto_find_test_dependencies()
+  find_package(ament_cmake_cpplint REQUIRED)
+  ament_cpplint(FILTERS "-legal/copyright")
 
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_cost_math test/test_cost_math.cpp)
@@ -68,6 +76,7 @@ endif()
 ament_export_include_directories(include)
 ament_export_libraries(arena_social_cost_layer)
 ament_export_dependencies(
-  rclcpp nav2_costmap_2d pluginlib arena_people_msgs geometry_msgs ament_index_cpp yaml_cpp_vendor)
+  rclcpp nav2_costmap_2d pluginlib arena_people_msgs geometry_msgs nav_msgs rclcpp_lifecycle ament_index_cpp
+  yaml_cpp_vendor)
 
 ament_package()

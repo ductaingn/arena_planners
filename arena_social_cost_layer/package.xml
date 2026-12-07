@@ -13,6 +13,8 @@
   <depend>pluginlib</depend>
   <depend>arena_people_msgs</depend>
   <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>rclcpp_lifecycle</depend>
   <depend>ament_index_cpp</depend>
   <depend>yaml_cpp_vendor</depend>
 
