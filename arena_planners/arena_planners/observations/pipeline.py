@@ -43,7 +43,7 @@ _TYPE_REGISTRY: dict[str, type[DataSource]] = {
     "nav_msgs/OccupancyGrid": OccupancyGridCollector,
     "geometry_msgs/PoseStamped": PoseStampedCollector,
     "geometry_msgs/Twist": TwistCollector,
-    "arena_people_msgs/Pedestrians": ArenaPedestrianCollector,
+    "arena_people_msgs/PedestrianFrame": ArenaPedestrianCollector,
     "RobotPoseTFGenerator": RobotPoseTFGenerator,
     "SubgoalGenerator": SubgoalGenerator,
     "LocalGridGenerator": LocalGridGenerator,

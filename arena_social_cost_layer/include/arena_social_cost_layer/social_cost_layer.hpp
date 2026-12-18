@@ -8,7 +8,8 @@
 #include <utility>
 #include <vector>
 
-#include "arena_people_msgs/msg/pedestrians.hpp"
+#include "arena_people_msgs/msg/pedestrian.hpp"
+#include "arena_people_msgs/msg/pedestrian_frame.hpp"
 #include "arena_social_cost_layer/agent_class.hpp"
 #include "arena_social_cost_layer/cost_math.hpp"
 #include "nav2_costmap_2d/layer.hpp"
@@ -58,26 +59,26 @@ public:
   bool isClearable() override {return false;}
 
 private:
-  void pedestriansCallback(const arena_people_msgs::msg::Pedestrians::SharedPtr msg);
+  void pedestriansCallback(const arena_people_msgs::msg::PedestrianFrame::SharedPtr msg);
 
   /// Latest roster, nullptr when none was received or it is older than stale_timeout.
-  arena_people_msgs::msg::Pedestrians::SharedPtr currentPedestrians();
+  arena_people_msgs::msg::PedestrianFrame::SharedPtr currentPedestrians();
 
   /// Wheelchairs and pushed pairs of a roster, the pedestrians they cover marked in `covered`, the
   /// interaction ids they paint instead of a capsule in `pushes`.
   std::vector<AnisotropicBody> anisotropicBodies(
-    const arena_people_msgs::msg::Pedestrians & peds, std::vector<bool> & covered,
+    const arena_people_msgs::msg::PedestrianFrame & peds, std::vector<bool> & covered,
     std::vector<int32_t> & pushes);
 
   /// Whether a pedestrian's ground-truth class (its agent type's interaction_class) takes the
   /// anisotropic cost.
-  bool isAnisotropic(const arena_people_msgs::msg::Pedestrian & ped);
+  bool isAnisotropic(const std::string & agent_type);
 
   /// capability_zones: every pedestrian (and every pushed pair, as one body) painted with their
   /// hardship zone, the pedestrians covered marked in `covered`, the pushes in `pushes`, the aid
   /// outlines in `aids` when given.
   std::vector<AnisotropicBody> capabilityBodies(
-    const arena_people_msgs::msg::Pedestrians & peds, std::vector<bool> & covered,
+    const arena_people_msgs::msg::PedestrianFrame & peds, std::vector<bool> & covered,
     std::vector<int32_t> & pushes, std::vector<AidShape> * aids = nullptr);
 
   /// The aid outline of a pedestrian, empty when they carry none: the posed outline from the
@@ -100,8 +101,8 @@ private:
   /// Maps a normalized cost through cost_scale_ and cost_bias_ onto [0, max_cost_value_].
   unsigned char toCellCost(double normalized_cost) const;
 
-  rclcpp::Subscription<arena_people_msgs::msg::Pedestrians>::SharedPtr peds_sub_;
-  arena_people_msgs::msg::Pedestrians::SharedPtr latest_peds_;
+  rclcpp::Subscription<arena_people_msgs::msg::PedestrianFrame>::SharedPtr peds_sub_;
+  arena_people_msgs::msg::PedestrianFrame::SharedPtr latest_peds_;
   std::mutex peds_mutex_;
 
   std::string peds_topic_{"arena_peds"};

@@ -111,16 +111,45 @@ def test_resolve_nav2_by_short_name(ws):
     result = resolve("mppi", workspace_root=ws)
     assert result.source == "nav2"
     assert result.adapter_kind == "nav2"
-    assert result.selector_value == "nav2_mppi_controller::MPPIController"
-    assert result.selector_key == "controller"
+    assert result.selector_value == "mppi"
+    assert result.selector_key == "local_planner"
 
 
 @pytest.mark.skipif(not _has_ament_index(), reason="ament_index_python not available")
 def test_resolve_nav2_full_name(ws):
     result = resolve("nav2_mppi_controller::MPPIController", workspace_root=ws)
     assert result.source == "nav2"
-    assert result.selector_value == "nav2_mppi_controller::MPPIController"
-    assert result.selector_key == "controller"
+    assert result.selector_value == "mppi"
+    assert result.selector_key == "local_planner"
+
+
+@pytest.mark.skipif(not _has_ament_index(), reason="ament_index_python not available")
+@pytest.mark.parametrize("name", ["smac_2d", "nav2_smac_planner::SmacPlanner2D", "SmacPlanner2D"])
+def test_resolve_nav2_global_planner(ws, name):
+    result = resolve(name, workspace_root=ws)
+    assert result.adapter_kind == "nav2"
+    assert (result.selector_key, result.selector_value) == ("global_planner", "smac_2d")
+
+
+@pytest.mark.skipif(not _has_ament_index(), reason="ament_index_python not available")
+def test_a_prefix_of_several_nav2_configs_raises(ws):
+    with pytest.raises(ResolverError, match="smac_2d, smac_hybrid, smac_state_lattice"):
+        resolve("smac", workspace_root=ws)
+
+
+@pytest.mark.skipif(not _has_ament_index(), reason="ament_index_python not available")
+def test_listed_nav2_names_resolve_to_themselves(ws):
+    names = list_available(workspace_root=ws)["nav2"]
+    assert {"mppi", "navfn"} <= set(names)
+    for name in names:
+        assert resolve(name, workspace_root=ws).selector_value == name
+
+
+def test_registry_planner_of_kind_nav2_needs_its_plugin(ws):
+    gitmodules = ws / "arena_planners" / ".gitmodules"
+    gitmodules.write_text(_GITMODULES + "\tkind = nav2\n")
+    with pytest.raises(ResolverError, match="arena feature planners add drlvo"):
+        resolve("drlvo", workspace_root=ws)
 
 
 def test_collision_warns_and_returns_registry(ws_collision):

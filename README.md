@@ -30,7 +30,7 @@ The `robot.mobile:=drl` adapter (in `arena_runtime`'s env layer) spawns the plan
 
 ## MCP domain
 
-`arena_planners/arena_planners/mcp.py` contributes the `planners` domain to the Arena MCP server (`python3 -m arena_mcp ls planners` lists its tools). It reads the same registry and resolver as the CLI: every registry planner with its kind, submodule status, `planner.yaml` summary and weights presence, the full manifest with its resolution, and the structured `arena feature planners check` verdict plus sha256 verification of `weights.yaml`. The rosnav_rl agents and nav2 controllers the resolver accepts come with the listing. Adding, installing, updating and removing planner submodules and fetching weights run the real CLI verbs as jobs, polled with `jobs_status` and stopped with `jobs_cancel`. The preflight soak belongs to the evaluation domain.
+`arena_planners/arena_planners/mcp.py` contributes the `planners` domain to the Arena MCP server (`python3 -m arena_mcp ls planners` lists its tools). It reads the same registry and resolver as the CLI: every registry planner with its kind, submodule status, `planner.yaml` summary and weights presence, the full manifest with its resolution, and the structured `arena feature planners check` verdict plus sha256 verification of `weights.yaml`. The rosnav_rl agents and nav2 controllers and global planners the resolver accepts come with the listing. Adding, installing, updating and removing planner submodules and fetching weights run the real CLI verbs as jobs, polled with `jobs_status` and stopped with `jobs_cancel`. The preflight soak belongs to the evaluation domain.
 
 ## License
 

@@ -145,23 +145,18 @@ class OccupancyGridCollector(Collector[nav_msgs.OccupancyGrid, CostmapGrid]):
         )
 
 
-class ArenaPedestrianCollector(Collector[arena_people_msgs.Pedestrians, ArenaPedestrianDetections]):
-    """Flattens arena_people_msgs/Pedestrians to (N, 5) ndarray: [id, x, y, vx, vy]."""
+class ArenaPedestrianCollector(Collector[arena_people_msgs.PedestrianFrame, ArenaPedestrianDetections]):
+    """Flattens arena_people_msgs/PedestrianFrame to (N, 5) ndarray: [id, x, y, vx, vy]."""
 
     simulation_scoped = True  # arena_peds is published at the env (simulation) namespace, not the robot's
 
-    def _preprocess(self, msg: arena_people_msgs.Pedestrians) -> ArenaPedestrianDetections:
-        if not msg.pedestrians:
-            return np.empty((0, 5), dtype=np.float32)
-        out = np.empty((len(msg.pedestrians), 5), dtype=np.float32)
-        for i, ped in enumerate(msg.pedestrians):
-            out[i] = (
-                float(ped.id),
-                ped.pose.position.x,
-                ped.pose.position.y,
-                ped.twist.linear.x,
-                ped.twist.linear.y,
-            )
+    def _preprocess(self, msg: arena_people_msgs.PedestrianFrame) -> ArenaPedestrianDetections:
+        n = len(msg.id)
+        out = np.empty((n, 5), dtype=np.float32)
+        if n:
+            out[:, 0] = msg.id
+            out[:, 1:3] = np.frombuffer(msg.position, dtype=np.float64).reshape(n, 3)[:, :2]
+            out[:, 3:5] = np.frombuffer(msg.linear, dtype=np.float64).reshape(n, 3)[:, :2]
         return out
 
 

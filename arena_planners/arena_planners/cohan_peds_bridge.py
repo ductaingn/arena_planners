@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import rclpy
 import rclpy.duration
 import rclpy.time
 import tf2_ros
-from arena_people_msgs.msg import Pedestrians
+from arena_people_msgs.msg import PedestrianFrame
 from arena_rclpy_mixins.params import Param, declare
 from arena_rclpy_mixins.spin import spin_node
 from cohan_msgs.msg import AgentType, TrackedAgent, TrackedAgents, TrackedSegment, TrackedSegmentType
@@ -65,14 +66,14 @@ class CohanPedsBridge(Node):
         self._tf_buffer = tf2_ros.Buffer()
         self._tf_listener = tf2_ros.TransformListener(self._tf_buffer, self)
 
-        self._latest: Pedestrians | None = None
+        self._latest: PedestrianFrame | None = None
 
         qos = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
-        self.create_subscription(Pedestrians, "arena_peds", self._on_peds, qos)
+        self.create_subscription(PedestrianFrame, "arena_peds", self._on_peds, qos)
         self._pub = self.create_publisher(TrackedAgents, "tracked_agents", qos)
         self.create_timer(0.1, self._publish)
 
-    def _on_peds(self, msg: Pedestrians) -> None:
+    def _on_peds(self, msg: PedestrianFrame) -> None:
         self._latest = msg
 
     def _publish(self) -> None:
@@ -97,28 +98,41 @@ class CohanPedsBridge(Node):
             )
             return
 
+        n = len(msg.id)
+        position = np.frombuffer(msg.position, dtype=np.float64).reshape(n, 3)
+        orientation = np.frombuffer(msg.orientation, dtype=np.float64).reshape(n, 4)
+        linear = np.frombuffer(msg.linear, dtype=np.float64).reshape(n, 3)
+        angular = np.frombuffer(msg.angular, dtype=np.float64).reshape(n, 3)
+        names = list(msg.name)
+
         agents: list[TrackedAgent] = []
-        for ped in msg.pedestrians:
+        for i in range(n):
             ps = PoseStamped()
             ps.header.frame_id = source_frame
             ps.header.stamp = stamp
-            ps.pose = ped.pose
+            ps.pose.position.x, ps.pose.position.y, ps.pose.position.z = position[i].tolist()
+            q = ps.pose.orientation
+            q.x, q.y, q.z, q.w = orientation[i].tolist()
 
             transformed_ps = do_transform_pose_stamped(ps, tf)
 
-            speed = math.hypot(ped.twist.linear.x, ped.twist.linear.y)
+            twist = Twist()
+            twist.linear.x, twist.linear.y, twist.linear.z = linear[i].tolist()
+            twist.angular.x, twist.angular.y, twist.angular.z = angular[i].tolist()
+
+            speed = math.hypot(twist.linear.x, twist.linear.y)
             state = TrackedAgent.MOVING if speed > _MOVING_THRESHOLD else TrackedAgent.STATIC
 
             seg = TrackedSegment()
             seg.type = TrackedSegmentType.TORSO
             seg.pose = PoseWithCovariance()
             seg.pose.pose = transformed_ps.pose
-            seg.twist = _rotate_twist_by_tf(ped.twist, tf)
+            seg.twist = _rotate_twist_by_tf(twist, tf)
 
             agent = TrackedAgent()
-            agent.track_id = ped.id
+            agent.track_id = msg.id[i]
             agent.type = AgentType.HUMAN
-            agent.name = ped.name
+            agent.name = names[i]
             agent.state = state
             agent.segments = [seg]
             agents.append(agent)

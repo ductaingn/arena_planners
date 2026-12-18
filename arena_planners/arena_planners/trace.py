@@ -16,13 +16,13 @@ import numpy as np
 if typing.TYPE_CHECKING:
     from arena_planners.sdk import Step
 
+    Json = bool | int | float | str | None | list["Json"] | dict[str, "Json"]
+
 ENV_DIR = "ARENA_PLANNER_TRACE_DIR"
 ENV_FRAMES = "ARENA_PLANNER_TRACE_FRAMES"
 ENV_NAME = "ARENA_PLANNER_TRACE_NAME"
 
 _SAFE = re.compile(r"[^A-Za-z0-9_.-]+")
-
-Json = bool | int | float | str | None | list["Json"] | dict[str, "Json"]
 
 
 class _Capture(logging.Handler):
@@ -41,13 +41,13 @@ class _Capture(logging.Handler):
 def _jsonable(x: object) -> Json:
     if isinstance(x, np.ndarray):
         return np.round(x.astype(np.float64), 4).tolist() if x.size <= 64 else f"<array {x.shape}>"
-    if isinstance(x, np.floating | np.integer):
+    if isinstance(x, (np.floating, np.integer)):
         return x.item()
     if isinstance(x, dict):
         return {str(k): _jsonable(v) for k, v in x.items()}
-    if isinstance(x, list | tuple):
+    if isinstance(x, (list, tuple)):
         return [_jsonable(v) for v in x]
-    if isinstance(x, bool | int | float | str) or x is None:
+    if isinstance(x, (bool, int, float, str)) or x is None:
         return x
     return repr(x)
 

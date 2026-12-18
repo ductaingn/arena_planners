@@ -25,7 +25,7 @@ domain = Domain(
     "planners",
     """Navigation planners of the arena_planners registry: list, manifests, checks, submodules and weights.
     Registry planners are tagged submodules of arena_planners (kind bridge or nav2) or local dirs with a planner.py.
-    The listing also names rosnav_rl agents and nav2 controllers the resolver accepts as planner names.
+    The listing also names the rosnav_rl agents, nav2 controllers and global planners the resolver accepts.
     Submodule and weights operations run as jobs, poll them with jobs_status.""",
     check=_unlocatable,
 )
