@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>arena_planners_navdp</name>
+  <version>0.0.0</version>
+  <description>NavDPACE: NavDP steered by capability zones. Runs in the NavDP package environment (same name, COLCON_IGNORE), so it needs no build of its own.</description>
+  <maintainer email="dev@voshch.dev">voshch</maintainer>
+  <license>CC-BY-NC-SA-4.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_venv</buildtool_depend>
+  <buildtool_depend>ament_cmake_venv_uv</buildtool_depend>
+
+  <depend>arena_planners</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

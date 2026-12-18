@@ -1,0 +1,87 @@
+action_type: waypoints
+rate_hz: 5
+sensor_needs: [image, depth]
+controls_orientation: false
+goal_inputs: [pose]
+signals: []
+
+chunk:
+  execute_s: 0.2
+  lookahead_m: 0.3
+  speed_mps: 0.5
+
+depends:
+  global_plan: true
+
+config:
+  variant: navdp
+  device: auto
+  seed: 0
+  stop_threshold: -3.0
+  embodiment: wheeled
+  flip_pause_s: 1.5
+  # zone steering (L3b method 1): NavDP's candidates re-scored by critic - zone_weight * mean zone cost along them; a
+  # candidate with a waypoint on a zone cell >= zone_reject (0-99) is dropped, and with none left the robot holds
+  # still (yields). env NAVDPACE_ZONE_WEIGHT overrides zone_weight (0 = plain NavDP on the same inputs, the ablation)
+  zone_weight: 2.0
+  zone_reject: 70
+  # a zone crop not republished for this many planner ticks (about 1 s at 5 Hz) is dropped: the layer goes silent
+  # while it has no people, and its last grid must not steer the robot around someone no longer there
+  zone_max_age_ticks: 5
+  # X-NavDP variant only: zone-cost guidance in its sampler (L3b method 2); env NAVDPACE_ZONE_GUIDANCE overrides
+  zone_guidance: 0.0
+
+observations:
+  aliases: {}
+
+  datasources:
+    robot_pose:
+      type: RobotPoseTFGenerator
+      params: {}
+
+    rgb:
+      type: sensor_msgs/Image
+      params:
+        sensor: image
+
+    depth:
+      type: sensor_msgs/Image
+      params:
+        sensor: depth
+
+    robot_pose_from_tf:
+      type: RobotPoseTFGenerator
+      params: {}
+
+    goal_pose:
+      type: geometry_msgs/PoseStamped
+      params:
+        topic: goal_pose
+
+    global_plan:
+      type: nav_msgs/Path
+      params:
+        topic: plan
+
+    costmap:
+      type: nav_msgs/OccupancyGrid
+      params:
+        topic: global_costmap/costmap
+
+    subgoal:
+      type: SubgoalGenerator
+      params:
+        lookahead: 6.0
+
+    # capability zones of the global costmap's social layer (a params overlay adds the layer; its peds_topic decides
+    # ground-truth or perceived people) and an 8 m crop of them around the robot, sent to the planner
+    zones:
+      type: nav_msgs/OccupancyGrid
+      params:
+        topic: global_costmap/social_cost_layer/zones
+
+    zone_patch:
+      type: LocalGridGenerator
+      params:
+        source: zones
+        size_m: 8.0
